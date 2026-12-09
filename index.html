@@ -201,6 +201,16 @@
 'use strict';
 
 /* =====================================================================
+   CONFIG — to change the background, replace background.jpg next to this
+   file, or point backgroundImage at another image. For a quick try without
+   editing, add ?bg=path/to/image.jpg to the URL. If the image is missing,
+   a procedurally drawn city is used instead.
+   ===================================================================== */
+const CONFIG = {
+  backgroundImage: 'background.jpg',
+};
+
+/* =====================================================================
    Utilities
    ===================================================================== */
 const TAU = Math.PI * 2;
@@ -266,6 +276,7 @@ class BokehBackground {
     cyan: '#5ee6ff',
     magenta: '#ff5ec8',
     gold: '#ffd27a',
+    ice: '#bcd4ff',
   };
 
   constructor() {
@@ -278,7 +289,89 @@ class BokehBackground {
     this.backdrop = makeCanvas(1, 1);
     this.bctx = this.backdrop.getContext('2d');
     this.skyTimer = 0;
+    this.img = null;
+    this.peaks = null; // bright spots of the photo, in image-relative coords
     this.buildSprites();
+  }
+
+  /** Load the background photo; on failure the procedural city stays. */
+  loadImage(src) {
+    if (!src) return;
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      this.img = img;
+      this.peaks = this.findPeaks(img);
+      if (this.W) { this.placePhotoLights(); this.renderSky(); }
+    };
+    img.onerror = () => console.warn(`[Rainy Window] background "${src}" not found, using the drawn city.`);
+    img.src = src;
+  }
+
+  /** Cover-fit rect (slight overscan so blurred edges never show). */
+  coverRect(w, h) {
+    const iw = this.img.naturalWidth, ih = this.img.naturalHeight;
+    const s = Math.max(w / iw, h / ih) * 1.03;
+    const dw = iw * s, dh = ih * s;
+    return { x: (w - dw) / 2, y: (h - dh) / 2, w: dw, h: dh };
+  }
+
+  /** Brightest local maxima of a downscaled copy → bokeh anchor points. */
+  findPeaks(img) {
+    try {
+      const sw = 160, sh = Math.max(1, Math.round((160 * img.naturalHeight) / img.naturalWidth));
+      const c = makeCanvas(sw, sh), g = c.getContext('2d', { willReadFrequently: true });
+      g.drawImage(img, 0, 0, sw, sh);
+      const d = g.getImageData(0, 0, sw, sh).data; // throws if tainted (file://)
+      const lum = new Float32Array(sw * sh);
+      for (let i = 0; i < sw * sh; i++) lum[i] = 0.2126 * d[i * 4] + 0.7152 * d[i * 4 + 1] + 0.0722 * d[i * 4 + 2];
+      const cands = [];
+      for (let y = 2; y < sh - 2; y++) {
+        for (let x = 2; x < sw - 2; x++) {
+          const v = lum[y * sw + x];
+          if (v < 150) continue;
+          let isMax = true;
+          for (let j = -2; j <= 2 && isMax; j++) for (let i = -2; i <= 2; i++) if (lum[(y + j) * sw + x + i] > v) { isMax = false; break; }
+          if (isMax) cands.push({ x, y, v });
+        }
+      }
+      cands.sort((a, b) => b.v - a.v);
+      const peaks = [];
+      for (const p of cands) {
+        if (peaks.length >= 18) break;
+        if (peaks.some((q) => Math.hypot(q.px - p.x, q.py - p.y) < 9)) continue;
+        const k = (p.y * sw + p.x) * 4;
+        peaks.push({ px: p.x, py: p.y, u: (p.x + 0.5) / sw, v: (p.y + 0.5) / sh, rgb: [d[k], d[k + 1], d[k + 2]], b: p.v / 255 });
+      }
+      return peaks.length ? peaks : null;
+    } catch (_) {
+      return null; // tainted canvas: keep the generated lights
+    }
+  }
+
+  nearestColor([r, g, b]) {
+    let best = 'ice', bd = Infinity;
+    for (const [name, hex] of Object.entries(BokehBackground.COLORS)) {
+      const [R, G, B] = hexToRgb(hex);
+      const dd = (r - R) ** 2 + (g - G) ** 2 + (b - B) ** 2;
+      if (dd < bd) { bd = dd; best = name; }
+    }
+    return best;
+  }
+
+  /** Replace lamps/signs with static lights sitting on the photo's own lights. */
+  placePhotoLights() {
+    if (!this.peaks) return;
+    const rc = this.coverRect(this.W, this.H);
+    this.lights = this.lights.filter((l) => l.kind === 'traffic');
+    for (const p of this.peaks) {
+      this.lights.push({
+        kind: 'photo', ph: rand(TAU), w: rand(0.2, 0.8), vx: 0,
+        x: rc.x + p.u * rc.w, y: rc.y + p.v * rc.h,
+        r: rand(10, 26) * (0.7 + p.b * 0.5), a: rand(0.25, 0.45) * p.b,
+        color: this.nearestColor(p.rgb),
+      });
+    }
   }
 
   resize(W, H, dpr) {
@@ -291,12 +384,13 @@ class BokehBackground {
     this.backdrop.width = Math.round(W * dpr);
     this.backdrop.height = Math.round(H * dpr);
     if (first) this.spawnLights();
+    if (this.img) this.placePhotoLights();
     this.renderSky();
   }
 
   spawnLights() {
     const { W, H } = this;
-    const add = (o) => this.lights.push({ ph: rand(TAU), w: rand(0.3, 1.2), ...o });
+    const add = (o) => this.lights.push({ ph: rand(TAU), w: rand(0.3, 1.2), kind: 'traffic', ...o });
 
     // Traffic: 15 pairs of head/tail lights across three lanes (30 lights).
     for (let i = 0; i < 15; i++) {
@@ -310,11 +404,11 @@ class BokehBackground {
     }
     // Streetlamps: big, warm, almost still (12 lights).
     for (let i = 0; i < 12; i++) {
-      add({ x: (i + rand(0.1, 0.9)) * (W / 12), y: H * rand(0.46, 0.62), r: rand(22, 52), vx: rand(-6, 6), a: rand(0.22, 0.45), color: 'gold' });
+      add({ kind: 'lamp', x: (i + rand(0.1, 0.9)) * (W / 12), y: H * rand(0.46, 0.62), r: rand(22, 52), vx: rand(-6, 6), a: rand(0.22, 0.45), color: 'gold' });
     }
     // Distant signs / windows higher up (8 lights).
     for (let i = 0; i < 8; i++) {
-      add({ x: rand(W), y: H * rand(0.16, 0.48), r: rand(10, 28), vx: rand(-4, 4), a: rand(0.18, 0.42), color: pick(['cyan', 'magenta', 'amber']) });
+      add({ kind: 'sign', x: rand(W), y: H * rand(0.16, 0.48), r: rand(10, 28), vx: rand(-4, 4), a: rand(0.18, 0.42), color: pick(['cyan', 'magenta', 'amber']) });
     }
   }
 
@@ -357,7 +451,25 @@ class BokehBackground {
     this.skyTimer = setTimeout(() => this.renderSky(), 120);
   }
 
-  /** Sky gradient + blurred skyline, cached in an offscreen canvas. */
+  /** Blur a source canvas/image into g over rect (x,y,w,h). */
+  drawBlurred(g, src, x, y, w, h, px, extra = '') {
+    if ('filter' in g) {
+      g.filter = `blur(${px.toFixed(1)}px) ${extra}`;
+      g.drawImage(src, x, y, w, h);
+      g.filter = 'none';
+    } else {
+      // Fallback blur: downscale then upscale with smoothing.
+      const k = 1 + px / 3;
+      const small = makeCanvas(w / k, h / k);
+      const sg = small.getContext('2d');
+      sg.imageSmoothingQuality = 'high';
+      sg.drawImage(src, 0, 0, small.width, small.height);
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(small, x, y, w, h);
+    }
+  }
+
+  /** Background (photo or drawn city), blurred and graded, cached offscreen. */
   renderSky() {
     const { W, H, dpr } = this;
     const c = this.sky;
@@ -365,6 +477,31 @@ class BokehBackground {
     c.height = Math.round(H * dpr);
     const w = c.width, h = c.height;
     const g = c.getContext('2d');
+
+    if (this.img) {
+      g.fillStyle = '#080816';
+      g.fillRect(0, 0, w, h);
+      const rc = this.coverRect(w, h);
+      this.drawBlurred(g, this.img, rc.x, rc.y, rc.w, rc.h, (0.5 + this.blur * 8) * dpr,
+        'brightness(0.72) contrast(1.25) saturate(1.25)');
+      // Lo-fi grade: violet multiply plus a darker sky so lights pop through fog.
+      g.globalCompositeOperation = 'multiply';
+      g.fillStyle = '#8c80c8';
+      g.fillRect(0, 0, w, h);
+      const top = g.createLinearGradient(0, 0, 0, h);
+      top.addColorStop(0, 'rgba(70,60,120,1)');
+      top.addColorStop(0.55, 'rgba(200,190,235,1)');
+      top.addColorStop(1, 'rgba(255,255,255,1)');
+      g.fillStyle = top;
+      g.fillRect(0, 0, w, h);
+      g.globalCompositeOperation = 'source-over';
+      const hg = g.createRadialGradient(w * 0.5, h * 0.85, 0, w * 0.5, h * 0.85, w * 0.7);
+      hg.addColorStop(0, 'rgba(255,120,170,0.08)');
+      hg.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = hg;
+      g.fillRect(0, 0, w, h);
+      return;
+    }
 
     const grad = g.createLinearGradient(0, 0, 0, h);
     grad.addColorStop(0, '#04051a');
@@ -384,21 +521,7 @@ class BokehBackground {
 
     const city = makeCanvas(w, h);
     this.drawCity(city.getContext('2d'), w, h);
-    const px = (2 + this.blur * 12) * dpr;
-    if ('filter' in g) {
-      g.filter = `blur(${px.toFixed(1)}px)`;
-      g.drawImage(city, 0, 0);
-      g.filter = 'none';
-    } else {
-      // Fallback blur: downscale then upscale with smoothing.
-      const k = 1 + this.blur * 7;
-      const small = makeCanvas(w / k, h / k);
-      const sg = small.getContext('2d');
-      sg.imageSmoothingQuality = 'high';
-      sg.drawImage(city, 0, 0, small.width, small.height);
-      g.imageSmoothingQuality = 'high';
-      g.drawImage(small, 0, 0, w, h);
-    }
+    this.drawBlurred(g, city, 0, 0, w, h, (2 + this.blur * 12) * dpr);
   }
 
   drawCity(g, w, h) {
@@ -538,12 +661,12 @@ class CondensationLayer {
     this.active = true;
   }
 
-  wipeLine(x0, y0, x1, y1, radius) {
+  wipeLine(x0, y0, x1, y1, radius, strength = 1) {
     const dist = Math.hypot(x1 - x0, y1 - y0);
     const steps = Math.max(1, Math.ceil(dist / (CondensationLayer.CELL * 0.75)));
     for (let s = 1; s <= steps; s++) {
       const t = s / steps;
-      this.clearAt(lerp(x0, x1, t), lerp(y0, y1, t), radius);
+      this.clearAt(lerp(x0, x1, t), lerp(y0, y1, t), radius, strength);
     }
   }
 
@@ -583,6 +706,8 @@ class CondensationLayer {
 class RainSystem {
   static MAX_DROPS = 320;
   static MAX_MICRO = 700;
+  static MAX_R = 10;
+  static SURGE_TIME = 0.45;
 
   constructor(fog, bokeh) {
     this.fog = fog;
@@ -594,6 +719,7 @@ class RainSystem {
     this.nextDrop = 0;
     this.nextMicro = 0;
     this.fadeAcc = 0;
+    this.onSurge = null;
     this.trail = makeCanvas(1, 1);
     this.tctx = this.trail.getContext('2d');
     this.dropSprite = this.makeDropSprite();
@@ -605,6 +731,11 @@ class RainSystem {
     this.trail.width = Math.round(W * dpr);
     this.trail.height = Math.round(H * dpr);
     this.tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const C = CondensationLayer.CELL;
+    this.gw = Math.ceil(W / C) + 1;
+    this.gh = Math.ceil(H / C) + 1;
+    this.wet = new Float32Array(this.gw * this.gh);
+    this.wetActive = false;
     this.drops = this.drops.filter((d) => d.x < W && d.y < H);
     this.micro = this.micro.filter((m) => m.x < W && m.y < H);
     if (first) {
@@ -646,17 +777,78 @@ class RainSystem {
     return c;
   }
 
+  /* ---------- glass surface ---------- */
+
+  /** Static stickiness of the glass (dirt, dry patches) in [0, ~1.35]. */
+  stick(x, y) {
+    let s = Noise.n2(x / 38, y / 38) * 0.75;
+    const spot = Noise.n2(x / 9 + 100, y / 9 + 100);
+    if (spot > 0.78) s += (spot - 0.78) * 2.7; // rare very sticky specks
+    return s;
+  }
+
+  wetAt(x, y) {
+    const C = CondensationLayer.CELL;
+    const i = (x / C) | 0, j = (y / C) | 0;
+    if (i < 0 || j < 0 || i >= this.gw || j >= this.gh) return 0;
+    return this.wet[j * this.gw + i];
+  }
+
+  wetten(x, y, r) {
+    const C = CondensationLayer.CELL;
+    const j = (y / C) | 0;
+    if (j < 0 || j >= this.gh) return;
+    const i0 = Math.max(0, ((x - r) / C) | 0), i1 = Math.min(this.gw - 1, ((x + r) / C) | 0);
+    for (let i = i0; i <= i1; i++) this.wet[j * this.gw + i] = 1;
+    this.wetActive = true;
+  }
+
+  /** Radius a drop must exceed to overcome adhesion at its position. */
+  critRadius(d) {
+    const surge = d.surge > 0 ? 1.4 * (d.surge / RainSystem.SURGE_TIME) : 0;
+    return 2.6 + 2.6 * this.stick(d.x, d.y) * (1 - 0.6 * this.wetAt(d.x, d.y)) - surge;
+  }
+
+  /* ---------- drops ---------- */
+
+  makeDrop(x, y, r) {
+    return {
+      x, y, r, vy: 0, moving: false, dead: false, age: 0,
+      still: 0, life: rand(8, 18), pause: rand(0.4, 3), surge: 0, lx: x, ly: y,
+    };
+  }
+
   spawnDrop(x, y, r) {
-    if (this.drops.length >= RainSystem.MAX_DROPS) return;
     // A new drop swallows the beads it lands on.
     for (const m of this.micro) {
       const dx = m.x - x, dy = m.y - y, rr = r + m.r;
-      if (!m.dead && dx * dx + dy * dy < rr * rr) { m.dead = true; r = Math.sqrt(r * r + m.r * m.r * 0.6); }
+      if (!m.dead && dx * dx + dy * dy < rr * rr) { m.dead = true; r = Math.cbrt(r ** 3 + m.r ** 3); }
     }
-    this.drops.push({
-      x, y, r, vy: 0, sliding: false, dead: false, age: 0,
-      hold: rand(0.8, 5), life: rand(8, 18), seed: rand(1000), lx: x, ly: y,
-    });
+    // Landing on an existing drop: they merge and the impact jolts it.
+    for (const o of this.drops) {
+      if (o.dead) continue;
+      const dx = o.x - x, dy = o.y - y, rr = (r + o.r) * 0.9;
+      if (dx * dx + dy * dy < rr * rr) { this.merge(o, { x, y, r, vy: 0 }, 0.5); return; }
+    }
+    if (this.drops.length >= RainSystem.MAX_DROPS) return;
+    this.drops.push(this.makeDrop(x, y, r));
+  }
+
+  /**
+   * d absorbs o: volume and momentum are conserved, and breaking the meniscus
+   * adds a surge: a burst of speed plus briefly reduced adhesion and drag.
+   */
+  merge(d, o, kick = 1) {
+    const m1 = d.r ** 3, m2 = o.r ** 3, M = m1 + m2;
+    d.x = (d.x * m1 + o.x * m2) / M;
+    d.y = Math.max(d.y, (d.y * m1 + o.y * m2) / M);
+    d.vy = (d.vy * m1 + o.vy * m2) / M + kick * (90 + 160 * Math.min(1, m2 / m1));
+    d.r = Math.min(RainSystem.MAX_R, Math.cbrt(M));
+    d.surge = RainSystem.SURGE_TIME;
+    d.moving = true;
+    d.still = 0;
+    o.dead = true;
+    if (kick >= 1 && this.onSurge) this.onSurge(d);
   }
 
   spawnMicro(x, y, r, age = 0) {
@@ -699,74 +891,105 @@ class RainSystem {
       }
     }
 
+    const G = 260, DRAG = 1.6;
     const tg = this.tctx;
     tg.lineCap = 'round';
     for (const d of this.drops) {
       if (d.dead) continue;
       d.age += dt;
-      if (!d.sliding) {
-        d.r = Math.min(d.r + dt * 0.08 * I, 10); // slowly gathers mist
-        if (d.r >= 4.8 || (d.age > d.hold && d.r >= 3.2)) {
-          d.sliding = true;
-          d.vy = 0;
-          d.lx = d.x; d.ly = d.y;
-        } else if (d.age > d.life) {
-          d.r -= dt * 0.6; // evaporate
+      if (d.surge > 0) d.surge = Math.max(0, d.surge - dt);
+      const rc = this.critRadius(d);
+
+      if (!d.moving) {
+        // Held by adhesion: gathers mist, occasionally creeps, else evaporates.
+        d.still += dt;
+        d.r = Math.min(d.r + dt * 0.08 * I, RainSystem.MAX_R);
+        d.pause -= dt;
+        if (d.r >= rc) {
+          d.moving = true;
+          d.vy = Math.max(d.vy, 10);
+        } else if (d.pause <= 0 && d.r > rc - 0.7) {
+          d.moving = true; // creep: a short inch forward that soon stalls again
+          d.vy = rand(25, 60);
+        } else if (d.still > d.life) {
+          d.r -= dt * 0.6;
           if (d.r < 0.5) d.dead = true;
         }
+        if (d.pause <= 0) d.pause = rand(0.4, 3);
+        if (!d.moving) continue;
+        d.still = 0;
+        d.lx = d.x; d.ly = d.y;
+      }
+
+      // Stick-slip: gravity on excess mass vs adhesion, with viscous drag.
+      const drag = d.surge > 0 ? DRAG * 0.5 : DRAG;
+      const prevVy = d.vy;
+      d.vy = Math.min(600, d.vy + (G * (d.r - rc) - drag * d.vy) * dt);
+      if (d.vy < 4 && d.r < rc) { // caught on the glass: pause
+        d.vy = 0;
+        d.moving = false;
+        d.pause = rand(0.4, 3);
         continue;
       }
-
-      // Sliding: noisy terminal speed (stick-slip), meandering x.
-      const n = Noise.n1(this.t * 1.4 + d.seed);
-      const terminal = clamp((d.r - 2.3) * 48, 0, 280) * (0.25 + 0.95 * n);
-      d.vy += (terminal - d.vy) * Math.min(1, dt * 3);
+      const px = d.x, py = d.y;
       d.y += d.vy * dt;
-      d.x += (Noise.n1(this.t * 0.9 + d.seed * 1.7) - 0.5) * dt * d.vy * 0.4;
-      if (Math.random() < dt * 2) d.x += rand(-1.2, 1.2);
-      d.r -= dt * 0.05 * (d.vy / 100);
 
-      if (Math.random() < dt * (d.vy / 60) * 0.35) {
+      // Steer around sticky patches and toward wet trails, plus a little jitter.
+      const grad = this.stick(d.x - 3, d.y + 3) - this.stick(d.x + 3, d.y + 3);
+      const wetPull = this.wetAt(d.x + 6, d.y + 4) - this.wetAt(d.x - 6, d.y + 4);
+      const vx = clamp((grad * 1.2 + wetPull * 0.15) * d.vy, -0.5 * d.vy, 0.5 * d.vy);
+      d.x += vx * dt;
+      if (Math.random() < dt * 2) d.x += rand(-1.2, 1.2);
+
+      // Mass loss: a thin film plus beads, shed more while braking.
+      d.r -= dt * 0.05 * (d.vy / 100);
+      const braking = d.vy < prevVy ? 2 : 1;
+      if (Math.random() < dt * (d.vy / 60) * 0.35 * braking) {
         const br = rand(0.6, Math.min(1.8, d.r * 0.35));
         this.spawnMicro(d.x + rand(-0.5, 0.5), d.y - d.r * 1.3, br);
-        d.r = Math.sqrt(Math.max(0, d.r * d.r - br * br * 0.5));
+        d.r = Math.cbrt(Math.max(0, d.r ** 3 - br ** 3));
       }
 
-      // Merge with whatever is in the way.
-      const reach = d.r + 10;
+      // Collisions: merge and surge (chains into cascades).
+      const reach = d.r + RainSystem.MAX_R;
       for (const o of this.drops) {
         if (o === d || o.dead) continue;
         const dx = o.x - d.x, dy = o.y - d.y;
         if (dy > reach || dy < -reach || dx > reach || dx < -reach) continue;
         const rr = (d.r + o.r) * 0.9;
-        if (dx * dx + dy * dy < rr * rr) { d.r = Math.min(10, Math.hypot(d.r, o.r)); o.dead = true; }
+        if (dx * dx + dy * dy < rr * rr) this.merge(d, o);
       }
       for (const m of this.micro) {
         if (m.dead) continue;
         const dx = m.x - d.x, dy = m.y - d.y, rr = d.r + m.r;
-        if (dx * dx + dy * dy < rr * rr) { d.r = Math.min(10, Math.sqrt(d.r * d.r + m.r * m.r * 0.6)); m.dead = true; }
+        if (dx * dx + dy * dy < rr * rr) { d.r = Math.min(RainSystem.MAX_R, Math.cbrt(d.r ** 3 + m.r ** 3)); m.dead = true; }
       }
 
-      // Streak clears condensation; trail canvas records the wet path.
-      this.fog.clearAt(d.x, d.y, d.r * 1.5, 0.45);
+      // Wet path (for followers), fog streak and visible trail.
+      const C = CondensationLayer.CELL;
+      for (let yy = py; yy < d.y; yy += C) this.wetten(lerp(px, d.x, (yy - py) / (d.y - py || 1)), yy, d.r * 0.8);
+      this.wetten(d.x, d.y, d.r * 0.8);
+      this.fog.wipeLine(px, py, d.x, d.y, d.r * (1.4 + Math.min(0.6, d.vy / 400)), 0.45);
       if (Math.abs(d.y - d.ly) > 1) {
         // Opaque strokes; the whole trail layer is composited at low alpha,
         // so overlapping segments don't build up into a beaded ladder.
         tg.strokeStyle = '#c8d7ff';
-        tg.lineWidth = d.r * 0.8;
+        tg.lineWidth = d.r * (0.8 + 0.4 * (d.surge / RainSystem.SURGE_TIME));
         tg.beginPath(); tg.moveTo(d.lx, d.ly); tg.lineTo(d.x, d.y); tg.stroke();
         d.lx = d.x; d.ly = d.y;
       }
-
-      if (d.r < 2.3) { // ran out of water: stall and slowly evaporate
-        d.sliding = false;
-        d.hold = Infinity;
-        d.life = d.age + rand(3, 8);
-      }
-      if (d.y - d.r > H + 10) d.dead = true;
+      if (d.r < 0.8 || d.y - d.r > H + 10) d.dead = true;
     }
 
     for (const m of this.micro) { m.age += dt; if (m.age > m.life) m.dead = true; }
+
+    // Wet trails dry out over ~8 s.
+    if (this.wetActive) {
+      const w = this.wet, dec = dt / 8;
+      let any = false;
+      for (let k = 0, n = w.length; k < n; k++) if (w[k] > 0) { w[k] = Math.max(0, w[k] - dec); any = true; }
+      this.wetActive = any;
+    }
 
     // Trail evaporation in coarse steps (avoids 8-bit alpha stalling).
     this.fadeAcc += dt;
@@ -815,7 +1038,7 @@ class RainSystem {
   drawDrop(ctx, d) {
     const r = d.r;
     if (r < 0.3) return;
-    const stretch = d.sliding ? 1 + Math.min(0.35, d.vy / 500) : 1;
+    const stretch = d.moving ? 1 + Math.min(0.6, d.vy / 450) : 1;
     const rx = r, ry = r * 1.06 * stretch;
 
     if (r >= 1.8) {
@@ -1276,6 +1499,18 @@ const App = (() => {
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
     canvas.addEventListener(type, () => { last = null; canvas.classList.remove('wiping'); });
   }
+
+  bokeh.loadImage(new URLSearchParams(location.search).get('bg') || CONFIG.backgroundImage);
+
+  // Collision surges occasionally make an audible drip (rate-limited).
+  let lastSurgeSound = 0;
+  rain.onSurge = () => {
+    const now = performance.now();
+    if (audio.ctx && audio.ctx.state === 'running' && now - lastSurgeSound > 250 && Math.random() < 0.5) {
+      lastSurgeSound = now;
+      audio.drip();
+    }
+  };
 
   new UIController({
     onRain: (v) => { rain.intensity = v; audio.setRain(v); },
