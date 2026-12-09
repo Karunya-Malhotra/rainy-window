@@ -1,0 +1,1313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Rainy Window</title>
+<style>
+  :root {
+    --glass-bg: rgba(20, 18, 40, 0.35);
+    --glass-border: rgba(255, 255, 255, 0.15);
+    --text: rgba(235, 232, 255, 0.86);
+    --accent-1: #ffd27a;
+    --accent-2: #ff5ec8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    overflow: hidden;
+    background: #05050f;
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  #scene {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    display: block;
+    touch-action: none;
+    cursor: grab;
+  }
+  #scene.wiping { cursor: grabbing; }
+
+  #vignette {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(ellipse at 50% 45%, transparent 52%, rgba(2, 0, 10, 0.6) 100%);
+  }
+
+  /* ---------- Entry overlay ---------- */
+  #overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    background: rgba(6, 5, 20, 0.38);
+    cursor: pointer;
+    user-select: none;
+    transition: opacity 1.6s ease;
+  }
+  #overlay.gone { opacity: 0; pointer-events: none; }
+  #overlay:focus { outline: none; }
+  #overlay h1 {
+    font-weight: 300;
+    font-size: 12px;
+    letter-spacing: 0.55em;
+    padding-left: 0.55em;
+    text-transform: uppercase;
+    opacity: 0.6;
+  }
+  #overlay p {
+    font-weight: 300;
+    font-size: 16px;
+    letter-spacing: 0.12em;
+    animation: breathe 3.4s ease-in-out infinite;
+  }
+  #overlay small {
+    font-size: 11px;
+    letter-spacing: 0.18em;
+    opacity: 0.35;
+    text-transform: lowercase;
+  }
+  @keyframes breathe { 0%, 100% { opacity: 0.35; } 50% { opacity: 0.95; } }
+
+  /* ---------- Glass control pill ---------- */
+  #controls {
+    position: fixed;
+    right: max(20px, env(safe-area-inset-right));
+    bottom: max(20px, env(safe-area-inset-bottom));
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 14px 20px;
+    border-radius: 22px;
+    background: var(--glass-bg);
+    -webkit-backdrop-filter: blur(12px) saturate(140%);
+    backdrop-filter: blur(12px) saturate(140%);
+    border: 1px solid var(--glass-border);
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    opacity: 1;
+    transition: opacity 0.8s ease;
+  }
+  #controls.idle { opacity: 0.2; }
+  #controls:hover, #controls:focus-within { opacity: 1; }
+
+  .row {
+    display: grid;
+    grid-template-columns: 70px 150px;
+    align-items: center;
+    gap: 12px;
+  }
+  .row label {
+    font-size: 10.5px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: rgba(235, 232, 255, 0.7);
+    white-space: nowrap;
+  }
+
+  input[type="range"] {
+    --val: 50%;
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 20px;
+    background: transparent;
+    cursor: pointer;
+  }
+  input[type="range"]:focus { outline: none; }
+  input[type="range"]::-webkit-slider-runnable-track {
+    height: 3px;
+    border-radius: 3px;
+    background:
+      linear-gradient(90deg, var(--accent-1), var(--accent-2)) 0 / var(--val) 100% no-repeat,
+      rgba(255, 255, 255, 0.14);
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 12px;
+    height: 12px;
+    margin-top: -4.5px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 0 10px rgba(255, 210, 122, 0.8), 0 0 2px rgba(0, 0, 0, 0.4);
+    transition: transform 0.15s ease;
+  }
+  input[type="range"]:hover::-webkit-slider-thumb,
+  input[type="range"]:focus-visible::-webkit-slider-thumb { transform: scale(1.3); }
+  input[type="range"]::-moz-range-track {
+    height: 3px;
+    border-radius: 3px;
+    background: rgba(255, 255, 255, 0.14);
+  }
+  input[type="range"]::-moz-range-progress {
+    height: 3px;
+    border-radius: 3px;
+    background: linear-gradient(90deg, var(--accent-1), var(--accent-2));
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 12px;
+    height: 12px;
+    border: none;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 0 10px rgba(255, 210, 122, 0.8);
+  }
+  input[type="range"]:focus-visible::-moz-range-thumb { transform: scale(1.3); }
+
+  @media (max-width: 480px) {
+    .row { grid-template-columns: 62px 118px; }
+    #controls { padding: 12px 16px; }
+  }
+</style>
+</head>
+<body>
+<canvas id="scene" aria-label="A rainy window at night. Drag to wipe the condensation."></canvas>
+<div id="vignette"></div>
+
+<div id="controls" role="group" aria-label="Ambience controls">
+  <div class="row">
+    <label for="rain">Rain</label>
+    <input id="rain" type="range" min="0" max="1" step="0.01" value="0.6">
+  </div>
+  <div class="row">
+    <label for="synth">Synth</label>
+    <input id="synth" type="range" min="0" max="1" step="0.01" value="0.5">
+  </div>
+  <div class="row">
+    <label for="blur">City Blur</label>
+    <input id="blur" type="range" min="0" max="1" step="0.01" value="0.6">
+  </div>
+</div>
+
+<div id="overlay" role="button" tabindex="0" aria-label="Click anywhere to enter">
+  <h1>Rainy Window</h1>
+  <p>Click anywhere to enter</p>
+  <small>drag across the glass to wipe it</small>
+</div>
+
+<script>
+'use strict';
+
+/* =====================================================================
+   Utilities
+   ===================================================================== */
+const TAU = Math.PI * 2;
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const lerp = (a, b, t) => a + (b - a) * t;
+const rand = (a = 1, b) => (b === undefined ? Math.random() * a : a + Math.random() * (b - a));
+const pick = (arr) => arr[(Math.random() * arr.length) | 0];
+const smooth = (t) => t * t * (3 - 2 * t);
+
+function mulberry32(seed) {
+  return function () {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function makeCanvas(w, h) {
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w));
+  c.height = Math.max(1, Math.round(h));
+  return c;
+}
+
+function hexToRgb(hex) {
+  return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+}
+
+/** Smooth 1D / 2D value noise in [0, 1]. */
+const Noise = (() => {
+  const N = 512, M = N - 1;
+  const r = mulberry32(1337);
+  const v = new Float32Array(N);
+  const perm = new Uint16Array(N);
+  for (let i = 0; i < N; i++) { v[i] = r(); perm[i] = i; }
+  for (let i = N - 1; i > 0; i--) {
+    const j = (r() * (i + 1)) | 0;
+    [perm[i], perm[j]] = [perm[j], perm[i]];
+  }
+  const h = (x, y) => v[(perm[x & M] + y) & M];
+  return {
+    n1(x) {
+      const i = Math.floor(x), f = x - i;
+      return lerp(v[i & M], v[(i + 1) & M], smooth(f));
+    },
+    n2(x, y) {
+      const xi = Math.floor(x), yi = Math.floor(y);
+      const u = smooth(x - xi), w = smooth(y - yi);
+      return lerp(lerp(h(xi, yi), h(xi + 1, yi), u), lerp(h(xi, yi + 1), h(xi + 1, yi + 1), u), w);
+    },
+  };
+})();
+
+/* =====================================================================
+   BokehBackground — twilight sky, blurred skyline and drifting lights.
+   Heavy work (sky blur, sprite gradients) happens only on resize or
+   when the City Blur slider changes; each frame just blits sprites.
+   ===================================================================== */
+class BokehBackground {
+  static COLORS = {
+    amber: '#ffb347',
+    cyan: '#5ee6ff',
+    magenta: '#ff5ec8',
+    gold: '#ffd27a',
+  };
+
+  constructor() {
+    this.blur = 0.6;
+    this.t = 0;
+    this.lights = [];
+    this.sprites = {};
+    this.citySeed = (Math.random() * 1e9) | 0;
+    this.sky = makeCanvas(1, 1);
+    this.backdrop = makeCanvas(1, 1);
+    this.bctx = this.backdrop.getContext('2d');
+    this.skyTimer = 0;
+    this.buildSprites();
+  }
+
+  resize(W, H, dpr) {
+    const first = !this.W;
+    if (!first) {
+      const sx = W / this.W, sy = H / this.H;
+      for (const l of this.lights) { l.x *= sx; l.y *= sy; }
+    }
+    this.W = W; this.H = H; this.dpr = dpr;
+    this.backdrop.width = Math.round(W * dpr);
+    this.backdrop.height = Math.round(H * dpr);
+    if (first) this.spawnLights();
+    this.renderSky();
+  }
+
+  spawnLights() {
+    const { W, H } = this;
+    const add = (o) => this.lights.push({ ph: rand(TAU), w: rand(0.3, 1.2), ...o });
+
+    // Traffic: 15 pairs of head/tail lights across three lanes (30 lights).
+    for (let i = 0; i < 15; i++) {
+      const lane = i % 3;
+      const dir = lane === 1 ? -1 : 1;
+      const color = lane === 0 ? pick(['amber', 'gold']) : lane === 1 ? pick(['magenta', 'magenta', 'amber']) : pick(['cyan', 'amber']);
+      const x = rand(W), y = H * (0.66 + lane * 0.09) + rand(-12, 12);
+      const r = rand(14, 34), vx = dir * rand(18, 55), a = rand(0.3, 0.6);
+      add({ x, y, r, vx, a, color });
+      add({ x: x + r * rand(1.4, 2.2), y: y + rand(-3, 3), r: r * rand(0.85, 1.1), vx, a: a * rand(0.8, 1.1), color });
+    }
+    // Streetlamps: big, warm, almost still (12 lights).
+    for (let i = 0; i < 12; i++) {
+      add({ x: (i + rand(0.1, 0.9)) * (W / 12), y: H * rand(0.46, 0.62), r: rand(22, 52), vx: rand(-6, 6), a: rand(0.22, 0.45), color: 'gold' });
+    }
+    // Distant signs / windows higher up (8 lights).
+    for (let i = 0; i < 8; i++) {
+      add({ x: rand(W), y: H * rand(0.16, 0.48), r: rand(10, 28), vx: rand(-4, 4), a: rand(0.18, 0.42), color: pick(['cyan', 'magenta', 'amber']) });
+    }
+  }
+
+  /** One soft disc sprite per colour. Softness and halo depend on blur. */
+  buildSprites() {
+    const bl = this.blur;
+    const S = 192, R = S / 2, disc = 0.6, dr = R * disc;
+    for (const [name, hex] of Object.entries(BokehBackground.COLORS)) {
+      const c = this.sprites[name] || makeCanvas(S, S);
+      const g = c.getContext('2d');
+      g.clearRect(0, 0, S, S);
+      const [r, gg, b] = hexToRgb(hex);
+      const rgba = (a) => `rgba(${r},${gg},${b},${a})`;
+
+      const halo = g.createRadialGradient(R, R, 0, R, R, R);
+      halo.addColorStop(0, rgba(0.05 + 0.2 * bl));
+      halo.addColorStop(disc, rgba(0.015 + 0.08 * bl));
+      halo.addColorStop(1, rgba(0));
+      g.fillStyle = halo;
+      g.fillRect(0, 0, S, S);
+
+      const edge = 1 - lerp(0.08, 0.6, bl);
+      const gr = g.createRadialGradient(R, R, 0, R, R, dr);
+      gr.addColorStop(0, rgba(0.55));
+      gr.addColorStop(edge * 0.85, rgba(0.6));
+      gr.addColorStop(edge, rgba(lerp(0.85, 0.42, bl)));
+      gr.addColorStop(1, rgba(0));
+      g.fillStyle = gr;
+      g.beginPath();
+      g.arc(R, R, dr, 0, TAU);
+      g.fill();
+      this.sprites[name] = c;
+    }
+  }
+
+  setBlur(v) {
+    this.blur = v;
+    this.buildSprites();
+    clearTimeout(this.skyTimer);
+    this.skyTimer = setTimeout(() => this.renderSky(), 120);
+  }
+
+  /** Sky gradient + blurred skyline, cached in an offscreen canvas. */
+  renderSky() {
+    const { W, H, dpr } = this;
+    const c = this.sky;
+    c.width = Math.round(W * dpr);
+    c.height = Math.round(H * dpr);
+    const w = c.width, h = c.height;
+    const g = c.getContext('2d');
+
+    const grad = g.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, '#04051a');
+    grad.addColorStop(0.35, '#0c0c2e');
+    grad.addColorStop(0.62, '#241a4b');
+    grad.addColorStop(0.78, '#382152');
+    grad.addColorStop(1, '#130b25');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, w, h);
+
+    const hg = g.createRadialGradient(w * 0.5, h * 0.82, 0, w * 0.5, h * 0.82, w * 0.7);
+    hg.addColorStop(0, 'rgba(255,120,170,0.16)');
+    hg.addColorStop(0.5, 'rgba(120,60,160,0.07)');
+    hg.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = hg;
+    g.fillRect(0, 0, w, h);
+
+    const city = makeCanvas(w, h);
+    this.drawCity(city.getContext('2d'), w, h);
+    const px = (2 + this.blur * 12) * dpr;
+    if ('filter' in g) {
+      g.filter = `blur(${px.toFixed(1)}px)`;
+      g.drawImage(city, 0, 0);
+      g.filter = 'none';
+    } else {
+      // Fallback blur: downscale then upscale with smoothing.
+      const k = 1 + this.blur * 7;
+      const small = makeCanvas(w / k, h / k);
+      const sg = small.getContext('2d');
+      sg.imageSmoothingQuality = 'high';
+      sg.drawImage(city, 0, 0, small.width, small.height);
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(small, 0, 0, w, h);
+    }
+  }
+
+  drawCity(g, w, h) {
+    const rnd = mulberry32(this.citySeed);
+    const d = this.dpr;
+    const layers = [
+      { col: '#221a48', base: 0.86, minH: 0.22, maxH: 0.52, minW: 40, maxW: 110, win: 0.1, winA: 0.35 },
+      { col: '#140f2c', base: 0.93, minH: 0.12, maxH: 0.36, minW: 60, maxW: 150, win: 0.16, winA: 0.55 },
+    ];
+    for (const L of layers) {
+      let x = -rnd() * 50 * d;
+      while (x < w) {
+        const bw = (L.minW + rnd() * (L.maxW - L.minW)) * d;
+        const bh = h * (L.minH + rnd() * (L.maxH - L.minH));
+        const top = h * L.base - bh;
+        g.fillStyle = L.col;
+        g.fillRect(x, top, bw - 2 * d, h - top);
+
+        const cw = 6 * d, ch = 8 * d;
+        for (let wy = top + 8 * d; wy < h * L.base - 6 * d; wy += ch + 5 * d) {
+          for (let wx = x + 6 * d; wx < x + bw - 10 * d; wx += cw + 5 * d) {
+            if (rnd() < L.win) {
+              const a = (L.winA * (0.5 + rnd() * 0.5)).toFixed(2);
+              g.fillStyle = rnd() < 0.8 ? `rgba(255,190,110,${a})` : `rgba(140,210,255,${a})`;
+              g.fillRect(wx, wy, cw, ch);
+            }
+          }
+        }
+        if (rnd() < 0.25) {
+          g.fillStyle = 'rgba(255,80,120,0.8)';
+          g.beginPath();
+          g.arc(x + bw / 2, top - 4 * d, 2.5 * d, 0, TAU);
+          g.fill();
+        }
+        x += bw + rnd() * 8 * d;
+      }
+    }
+    const sg = g.createLinearGradient(0, h * 0.7, 0, h);
+    sg.addColorStop(0, 'rgba(255,150,80,0)');
+    sg.addColorStop(0.5, 'rgba(255,140,90,0.10)');
+    sg.addColorStop(1, 'rgba(40,20,60,0.3)');
+    g.fillStyle = sg;
+    g.fillRect(0, h * 0.7, w, h * 0.3);
+  }
+
+  update(dt) {
+    this.t += dt;
+    const W = this.W;
+    for (const l of this.lights) {
+      l.x += l.vx * dt;
+      const m = l.r * 3 + 40;
+      if (l.x > W + m) l.x = -m;
+      else if (l.x < -m) l.x = W + m;
+    }
+  }
+
+  /** Composite sky + lights into the backdrop canvas (also used for drop refraction). */
+  renderBackdrop() {
+    const g = this.bctx, bl = this.blur, t = this.t;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalCompositeOperation = 'source-over';
+    g.globalAlpha = 1;
+    g.drawImage(this.sky, 0, 0);
+    g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    g.globalCompositeOperation = 'lighter';
+    const size = 0.7 + 0.7 * bl;   // blur radius
+    const glow = 0.55 + 0.7 * bl;  // glow intensity
+    for (const l of this.lights) {
+      const pulse = 0.82 + 0.18 * Math.sin(t * l.w + l.ph);
+      const hs = (l.r * size) / 0.6; // sprite disc covers 60% of its half-size
+      g.globalAlpha = clamp(l.a * pulse * glow, 0, 1);
+      g.drawImage(this.sprites[l.color], l.x - hs, l.y - hs, hs * 2, hs * 2);
+    }
+    g.globalCompositeOperation = 'source-over';
+    g.globalAlpha = 1;
+  }
+}
+
+/* =====================================================================
+   CondensationLayer — a low-resolution fog grid. Wiping writes a soft
+   "clearness" value per cell; it recovers linearly over ~17 s. The grid
+   is rendered to a tiny canvas and upscaled with smoothing (cheap + soft).
+   ===================================================================== */
+class CondensationLayer {
+  static CELL = 6;        // CSS px per grid cell
+  static RECOVER = 17;    // seconds to fog back over fully
+
+  resize(W, H) {
+    const C = CondensationLayer.CELL;
+    this.W = W; this.H = H;
+    this.gw = Math.ceil(W / C) + 1;
+    this.gh = Math.ceil(H / C) + 1;
+    const n = this.gw * this.gh;
+    this.clear = new Float32Array(n);
+    this.base = new Float32Array(n);
+    this.canvas = makeCanvas(this.gw, this.gh);
+    this.cx = this.canvas.getContext('2d');
+    this.img = this.cx.createImageData(this.gw, this.gh);
+
+    const minDim = Math.min(W, H);
+    const data = this.img.data;
+    for (let j = 0; j < this.gh; j++) {
+      for (let i = 0; i < this.gw; i++) {
+        const x = (i + 0.5) * C, y = (j + 0.5) * C;
+        const n1 = Noise.n2(x / 160, y / 160), n2 = Noise.n2(x / 60 + 50, y / 60 + 50);
+        const edge = Math.min(x, W - x, y, H - y) / minDim;
+        let b = 0.2 + 0.14 * n1 + 0.05 * n2 + 0.08 * (y / H) + 0.14 * (1 - smooth(clamp(edge / 0.14, 0, 1)));
+        const k = j * this.gw + i;
+        this.base[k] = clamp(b, 0, 0.8);
+        const tint = n1 * 16;
+        data[k * 4] = 168 + tint;
+        data[k * 4 + 1] = 178 + tint;
+        data[k * 4 + 2] = 214 + tint;
+      }
+    }
+    this.active = false;
+    this.dirty = true;
+  }
+
+  /** Soft radial brush. strength 1 = fully clear at the centre. */
+  clearAt(x, y, radius, strength = 1) {
+    const C = CondensationLayer.CELL;
+    const i0 = Math.max(0, Math.floor((x - radius) / C)), i1 = Math.min(this.gw - 1, Math.ceil((x + radius) / C));
+    const j0 = Math.max(0, Math.floor((y - radius) / C)), j1 = Math.min(this.gh - 1, Math.ceil((y + radius) / C));
+    const inv = 1 / radius;
+    for (let j = j0; j <= j1; j++) {
+      const dy = (j + 0.5) * C - y;
+      for (let i = i0; i <= i1; i++) {
+        const dx = (i + 0.5) * C - x;
+        const d = Math.sqrt(dx * dx + dy * dy) * inv;
+        if (d >= 1) continue;
+        const v = strength * (1 - smooth(clamp((d - 0.35) / 0.65, 0, 1)));
+        const k = j * this.gw + i;
+        if (v > this.clear[k]) this.clear[k] = v;
+      }
+    }
+    this.active = true;
+  }
+
+  wipeLine(x0, y0, x1, y1, radius) {
+    const dist = Math.hypot(x1 - x0, y1 - y0);
+    const steps = Math.max(1, Math.ceil(dist / (CondensationLayer.CELL * 0.75)));
+    for (let s = 1; s <= steps; s++) {
+      const t = s / steps;
+      this.clearAt(lerp(x0, x1, t), lerp(y0, y1, t), radius);
+    }
+  }
+
+  update(dt) {
+    if (!this.active && !this.dirty) return;
+    const c = this.clear, base = this.base, data = this.img.data;
+    const dec = dt / CondensationLayer.RECOVER;
+    let any = false;
+    for (let k = 0, n = c.length; k < n; k++) {
+      let v = c[k];
+      if (v > 0) {
+        v -= dec;
+        if (v < 0) v = 0; else any = true;
+        c[k] = v;
+      }
+      data[k * 4 + 3] = base[k] * (1 - smooth(v)) * 255;
+    }
+    this.cx.putImageData(this.img, 0, 0);
+    // One last render after everything has recovered, then sleep.
+    this.dirty = this.active;
+    this.active = any;
+  }
+
+  draw(ctx) {
+    const C = CondensationLayer.CELL;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(this.canvas, 0, 0, this.gw * C, this.gh * C);
+  }
+}
+
+/* =====================================================================
+   RainSystem — clinging drops that grow, then slide with noisy paths,
+   merge, shed beads and leave evaporating trails. Larger drops show the
+   backdrop flipped and magnified inside them (lens refraction).
+   ===================================================================== */
+class RainSystem {
+  static MAX_DROPS = 320;
+  static MAX_MICRO = 700;
+
+  constructor(fog, bokeh) {
+    this.fog = fog;
+    this.bokeh = bokeh;
+    this.intensity = 0.6;
+    this.drops = [];
+    this.micro = [];
+    this.t = 0;
+    this.nextDrop = 0;
+    this.nextMicro = 0;
+    this.fadeAcc = 0;
+    this.trail = makeCanvas(1, 1);
+    this.tctx = this.trail.getContext('2d');
+    this.dropSprite = this.makeDropSprite();
+  }
+
+  resize(W, H, dpr) {
+    const first = !this.W;
+    this.W = W; this.H = H; this.dpr = dpr;
+    this.trail.width = Math.round(W * dpr);
+    this.trail.height = Math.round(H * dpr);
+    this.tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.drops = this.drops.filter((d) => d.x < W && d.y < H);
+    this.micro = this.micro.filter((m) => m.x < W && m.y < H);
+    if (first) {
+      for (let i = 0; i < 320; i++) this.spawnMicro(rand(W), rand(H), rand(0.6, 1.8), rand(0, 20));
+      for (let i = 0; i < 70; i++) this.spawnDrop(rand(W), rand(H), 1.4 + Math.pow(Math.random(), 2.2) * 3.5);
+    }
+  }
+
+  makeDropSprite() {
+    const S = 128, C = S / 2, R = C / 1.15;
+    const c = makeCanvas(S, S), g = c.getContext('2d');
+    g.save();
+    g.beginPath();
+    g.arc(C, C, R, 0, TAU);
+    g.clip();
+    g.fillStyle = 'rgba(190,205,255,0.08)';
+    g.fillRect(0, 0, S, S);
+    // Dark refractive rim, heavier at the top.
+    let gr = g.createRadialGradient(C, C + R * 0.12, R * 0.55, C, C + R * 0.12, R * 1.1);
+    gr.addColorStop(0, 'rgba(4,4,18,0)');
+    gr.addColorStop(0.7, 'rgba(4,4,18,0.25)');
+    gr.addColorStop(1, 'rgba(4,4,18,0.62)');
+    g.fillStyle = gr;
+    g.fillRect(0, 0, S, S);
+    // Bottom caustic.
+    gr = g.createRadialGradient(C + R * 0.05, C + R * 0.62, 0, C + R * 0.05, C + R * 0.62, R * 0.45);
+    gr.addColorStop(0, 'rgba(255,245,230,0.35)');
+    gr.addColorStop(1, 'rgba(255,245,230,0)');
+    g.fillStyle = gr;
+    g.fillRect(0, 0, S, S);
+    g.restore();
+    // Specular highlight.
+    gr = g.createRadialGradient(C - R * 0.36, C - R * 0.42, 0, C - R * 0.36, C - R * 0.42, R * 0.3);
+    gr.addColorStop(0, 'rgba(255,255,255,0.9)');
+    gr.addColorStop(0.4, 'rgba(255,255,255,0.45)');
+    gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr;
+    g.fillRect(0, 0, S, S);
+    return c;
+  }
+
+  spawnDrop(x, y, r) {
+    if (this.drops.length >= RainSystem.MAX_DROPS) return;
+    // A new drop swallows the beads it lands on.
+    for (const m of this.micro) {
+      const dx = m.x - x, dy = m.y - y, rr = r + m.r;
+      if (!m.dead && dx * dx + dy * dy < rr * rr) { m.dead = true; r = Math.sqrt(r * r + m.r * m.r * 0.6); }
+    }
+    this.drops.push({
+      x, y, r, vy: 0, sliding: false, dead: false, age: 0,
+      hold: rand(0.8, 5), life: rand(8, 18), seed: rand(1000), lx: x, ly: y,
+    });
+  }
+
+  spawnMicro(x, y, r, age = 0) {
+    const m = { x, y, r, age, life: rand(25, 45), dead: false };
+    if (this.micro.length >= RainSystem.MAX_MICRO) this.micro[(Math.random() * this.micro.length) | 0] = m;
+    else this.micro.push(m);
+  }
+
+  /** Finger/mouse wipe also clears the water off the glass. */
+  wipe(x, y, radius) {
+    const r2 = radius * radius * 0.7;
+    for (const d of this.drops) { const dx = d.x - x, dy = d.y - y; if (dx * dx + dy * dy < r2) d.dead = true; }
+    for (const m of this.micro) { const dx = m.x - x, dy = m.y - y; if (dx * dx + dy * dy < r2) m.dead = true; }
+    const g = this.tctx;
+    g.globalCompositeOperation = 'destination-out';
+    g.fillStyle = 'rgba(0,0,0,0.8)';
+    g.beginPath();
+    g.arc(x, y, radius * 0.8, 0, TAU);
+    g.fill();
+    g.globalCompositeOperation = 'source-over';
+  }
+
+  update(dt) {
+    const { W, H } = this;
+    const I = this.intensity;
+    this.t += dt;
+
+    // Poisson-distributed spawning, rate driven by intensity.
+    const rate = I < 0.01 ? 0 : lerp(2, 40, I);
+    if (rate > 0) {
+      this.nextDrop = Math.min(this.nextDrop - dt, 2);
+      while (this.nextDrop <= 0) {
+        this.spawnDrop(rand(W), rand(-0.03 * H, 0.95 * H), 1.4 + Math.pow(Math.random(), 2.4) * 5);
+        this.nextDrop += -Math.log(1 - Math.random()) / rate;
+      }
+      this.nextMicro -= dt;
+      while (this.nextMicro <= 0) {
+        this.spawnMicro(rand(W), rand(H), rand(0.6, 1.8));
+        this.nextMicro += -Math.log(1 - Math.random()) / (rate * 2.2);
+      }
+    }
+
+    const tg = this.tctx;
+    tg.lineCap = 'round';
+    for (const d of this.drops) {
+      if (d.dead) continue;
+      d.age += dt;
+      if (!d.sliding) {
+        d.r = Math.min(d.r + dt * 0.08 * I, 10); // slowly gathers mist
+        if (d.r >= 4.8 || (d.age > d.hold && d.r >= 3.2)) {
+          d.sliding = true;
+          d.vy = 0;
+          d.lx = d.x; d.ly = d.y;
+        } else if (d.age > d.life) {
+          d.r -= dt * 0.6; // evaporate
+          if (d.r < 0.5) d.dead = true;
+        }
+        continue;
+      }
+
+      // Sliding: noisy terminal speed (stick-slip), meandering x.
+      const n = Noise.n1(this.t * 1.4 + d.seed);
+      const terminal = clamp((d.r - 2.3) * 48, 0, 280) * (0.25 + 0.95 * n);
+      d.vy += (terminal - d.vy) * Math.min(1, dt * 3);
+      d.y += d.vy * dt;
+      d.x += (Noise.n1(this.t * 0.9 + d.seed * 1.7) - 0.5) * dt * d.vy * 0.4;
+      if (Math.random() < dt * 2) d.x += rand(-1.2, 1.2);
+      d.r -= dt * 0.05 * (d.vy / 100);
+
+      if (Math.random() < dt * (d.vy / 60) * 0.35) {
+        const br = rand(0.6, Math.min(1.8, d.r * 0.35));
+        this.spawnMicro(d.x + rand(-0.5, 0.5), d.y - d.r * 1.3, br);
+        d.r = Math.sqrt(Math.max(0, d.r * d.r - br * br * 0.5));
+      }
+
+      // Merge with whatever is in the way.
+      const reach = d.r + 10;
+      for (const o of this.drops) {
+        if (o === d || o.dead) continue;
+        const dx = o.x - d.x, dy = o.y - d.y;
+        if (dy > reach || dy < -reach || dx > reach || dx < -reach) continue;
+        const rr = (d.r + o.r) * 0.9;
+        if (dx * dx + dy * dy < rr * rr) { d.r = Math.min(10, Math.hypot(d.r, o.r)); o.dead = true; }
+      }
+      for (const m of this.micro) {
+        if (m.dead) continue;
+        const dx = m.x - d.x, dy = m.y - d.y, rr = d.r + m.r;
+        if (dx * dx + dy * dy < rr * rr) { d.r = Math.min(10, Math.sqrt(d.r * d.r + m.r * m.r * 0.6)); m.dead = true; }
+      }
+
+      // Streak clears condensation; trail canvas records the wet path.
+      this.fog.clearAt(d.x, d.y, d.r * 1.5, 0.45);
+      if (Math.abs(d.y - d.ly) > 1) {
+        // Opaque strokes; the whole trail layer is composited at low alpha,
+        // so overlapping segments don't build up into a beaded ladder.
+        tg.strokeStyle = '#c8d7ff';
+        tg.lineWidth = d.r * 0.8;
+        tg.beginPath(); tg.moveTo(d.lx, d.ly); tg.lineTo(d.x, d.y); tg.stroke();
+        d.lx = d.x; d.ly = d.y;
+      }
+
+      if (d.r < 2.3) { // ran out of water: stall and slowly evaporate
+        d.sliding = false;
+        d.hold = Infinity;
+        d.life = d.age + rand(3, 8);
+      }
+      if (d.y - d.r > H + 10) d.dead = true;
+    }
+
+    for (const m of this.micro) { m.age += dt; if (m.age > m.life) m.dead = true; }
+
+    // Trail evaporation in coarse steps (avoids 8-bit alpha stalling).
+    this.fadeAcc += dt;
+    if (this.fadeAcc >= 0.1) {
+      this.fadeAcc = 0;
+      tg.save();
+      tg.setTransform(1, 0, 0, 1, 0, 0);
+      tg.globalCompositeOperation = 'destination-out';
+      tg.fillStyle = 'rgba(0,0,0,0.09)';
+      tg.fillRect(0, 0, this.trail.width, this.trail.height);
+      tg.restore();
+    }
+
+    this.drops = this.drops.filter((d) => !d.dead);
+    this.micro = this.micro.filter((m) => !m.dead);
+  }
+
+  draw(ctx) {
+    const { W, H } = this;
+    ctx.globalAlpha = 0.09;
+    ctx.drawImage(this.trail, 0, 0, W, H);
+    ctx.globalAlpha = 1;
+
+    // Micro beads: three batched paths (shadow, body, glint).
+    const micro = this.micro;
+    const mr = (m) => m.r * clamp((m.life - m.age) / 3, 0, 1);
+    ctx.fillStyle = 'rgba(8,6,24,0.28)';
+    ctx.beginPath();
+    for (const m of micro) { const r = mr(m); ctx.moveTo(m.x + r, m.y + 0.4); ctx.arc(m.x, m.y + 0.4, r, 0, TAU); }
+    ctx.fill();
+    ctx.fillStyle = 'rgba(210,220,255,0.2)';
+    ctx.beginPath();
+    for (const m of micro) { const r = mr(m) * 0.85; ctx.moveTo(m.x + r, m.y); ctx.arc(m.x, m.y, r, 0, TAU); }
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    ctx.beginPath();
+    for (const m of micro) {
+      const r = mr(m) * 0.32, x = m.x - m.r * 0.3, y = m.y - m.r * 0.35;
+      ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU);
+    }
+    ctx.fill();
+
+    for (const d of this.drops) this.drawDrop(ctx, d);
+  }
+
+  drawDrop(ctx, d) {
+    const r = d.r;
+    if (r < 0.3) return;
+    const stretch = d.sliding ? 1 + Math.min(0.35, d.vy / 500) : 1;
+    const rx = r, ry = r * 1.06 * stretch;
+
+    if (r >= 1.8) {
+      // Lens: sample a wider patch of the backdrop, flipped vertically.
+      const src = this.bokeh.backdrop, s = this.dpr;
+      const span = r * 3.2;
+      const sw = Math.min(span * 2 * s, src.width), sh = Math.min(span * 2.2 * s, src.height);
+      const sx = clamp((d.x - span) * s, 0, src.width - sw);
+      const sy = clamp((d.y - span * 1.1) * s, 0, src.height - sh);
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(d.x, d.y, rx, ry, 0, 0, TAU);
+      ctx.clip();
+      ctx.translate(d.x, d.y);
+      ctx.scale(1, -1);
+      ctx.drawImage(src, sx, sy, sw, sh, -rx, -ry, rx * 2, ry * 2);
+      ctx.restore();
+    }
+    ctx.drawImage(this.dropSprite, d.x - rx * 1.15, d.y - ry * 1.15, rx * 2.3, ry * 2.3);
+  }
+}
+
+/* =====================================================================
+   AudioEngine — procedural rain (pink noise + gust LFOs + drips) and a
+   generative lo-fi pad (detuned saws/triangles, 800 Hz low-pass,
+   convolution reverb, ping-pong delay, tape wow and vinyl crackle).
+   ===================================================================== */
+class AudioEngine {
+  static CHORDS = [
+    { name: 'Fmaj7', notes: [53, 57, 60, 64], bass: 41 },
+    { name: 'Em7', notes: [52, 55, 59, 62], bass: 40 },
+    { name: 'Dm9', notes: [50, 53, 57, 60, 64], bass: 38 },
+    { name: 'Cmaj7', notes: [48, 52, 55, 59], bass: 36 },
+  ];
+  static CHORD_LEN = 8; // seconds (2 bars at 60 BPM)
+
+  constructor() {
+    this.ctx = null;
+    this.rain = 0.6;
+    this.synth = 0.5;
+  }
+
+  init() {
+    if (this.ctx) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    const ctx = (this.ctx = new AC());
+    if (ctx.state === 'suspended') ctx.resume();
+
+    this.master = this.gain(0.0001);
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -18;
+    comp.knee.value = 12;
+    comp.ratio.value = 3;
+    comp.attack.value = 0.02;
+    comp.release.value = 0.4;
+    this.master.connect(comp).connect(ctx.destination);
+    const now = ctx.currentTime;
+    this.master.gain.setValueAtTime(0.0001, now);
+    this.master.gain.exponentialRampToValueAtTime(0.9, now + 3);
+
+    this.noise = this.makePinkNoise(6);
+    this.buildRain();
+    this.buildSynth();
+    this.setRain(this.rain);
+    this.setSynth(this.synth);
+
+    this.chordIndex = 0;
+    this.nextChord = ctx.currentTime + 0.3;
+    this.scheduler();
+    this.dripLoop();
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) ctx.suspend(); else ctx.resume();
+    });
+  }
+
+  /* ---------- node helpers ---------- */
+  gain(v) { const g = this.ctx.createGain(); g.gain.value = v; return g; }
+  osc(type, f) { const o = this.ctx.createOscillator(); o.type = type; o.frequency.value = f; return o; }
+  biquad(type, f, q = 0.7) { const b = this.ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; return b; }
+  panner(p) {
+    if (!this.ctx.createStereoPanner) return this.gain(1);
+    const s = this.ctx.createStereoPanner(); s.pan.value = p; return s;
+  }
+  /** Click-free parameter move. */
+  glide(param, value, tc = 0.12) {
+    const t = this.ctx.currentTime;
+    param.cancelScheduledValues(t);
+    param.setValueAtTime(param.value, t);
+    param.setTargetAtTime(value, t, tc);
+  }
+  /** Running sine LFO scaled by depth; optionally wired to an AudioParam. */
+  lfo(freq, depth, param) {
+    const o = this.osc('sine', freq), g = this.gain(depth);
+    o.connect(g);
+    if (param) g.connect(param);
+    o.start();
+    return g;
+  }
+  mtof(m) { return 440 * Math.pow(2, (m - 69) / 12); }
+
+  /* ---------- buffers ---------- */
+  makePinkNoise(sec) {
+    const ctx = this.ctx, len = (sec * ctx.sampleRate) | 0;
+    const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = buf.getChannelData(ch);
+      let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      for (let i = 0; i < len; i++) { // Paul Kellet's refined pink filter
+        const w = Math.random() * 2 - 1;
+        b0 = 0.99886 * b0 + w * 0.0555179;
+        b1 = 0.99332 * b1 + w * 0.0750759;
+        b2 = 0.969 * b2 + w * 0.153852;
+        b3 = 0.8665 * b3 + w * 0.3104856;
+        b4 = 0.55 * b4 + w * 0.5329522;
+        b5 = -0.7616 * b5 - w * 0.016898;
+        d[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.11;
+        b6 = w * 0.115926;
+      }
+      // Short crossfade so the loop seam is inaudible.
+      const xf = (ctx.sampleRate * 0.05) | 0;
+      for (let i = 0; i < xf; i++) {
+        const t = i / xf;
+        d[len - xf + i] = d[len - xf + i] * (1 - t) + d[i] * t;
+      }
+    }
+    return buf;
+  }
+
+  makeImpulse(sec) {
+    const ctx = this.ctx, sr = ctx.sampleRate, len = (sec * sr) | 0;
+    const buf = ctx.createBuffer(2, len, sr);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = buf.getChannelData(ch);
+      let y = 0;
+      for (let i = 0; i < len; i++) {
+        const t = i / len;
+        const x = (Math.random() * 2 - 1) * Math.pow(1 - t, 2.6);
+        y += (0.9 - 0.8 * t) * (x - y); // darker as it decays
+        d[i] = y * Math.min(1, i / (sr * 0.012));
+      }
+    }
+    return buf;
+  }
+
+  /* ---------- rain ---------- */
+  buildRain() {
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noise;
+    src.loop = true;
+    const hp = this.biquad('highpass', 180, 0.5);
+    const lp = this.biquad('lowpass', 2600, 0.4);
+    const bp = this.biquad('bandpass', 1300, 0.7);
+    const bpGain = this.gain(0.6);
+    const gust = this.gain(0.75);
+    this.rainGain = this.gain(0);
+
+    src.connect(hp);
+    hp.connect(lp).connect(gust);
+    hp.connect(bp).connect(bpGain).connect(gust);
+    gust.connect(this.rainGain).connect(this.master);
+
+    // Slow gusts: amplitude + brightness swells.
+    this.lfo(0.071, 0.22, gust.gain);
+    this.lfo(0.13, 700, lp.frequency);
+    this.lfo(0.043, 350, bp.frequency);
+    src.start();
+  }
+
+  dripLoop() {
+    const loop = () => {
+      if (this.ctx.state === 'running' && this.rain > 0.02) this.drip();
+      const rate = 0.4 + this.rain * 3;
+      setTimeout(loop, (-Math.log(1 - Math.random()) / rate) * 1000);
+    };
+    loop();
+  }
+
+  drip() {
+    const ctx = this.ctx, t = ctx.currentTime + 0.02;
+    const pan = this.panner(rand(-0.8, 0.8));
+    pan.connect(this.rainGain);
+
+    // Noise tick.
+    const s = ctx.createBufferSource();
+    s.buffer = this.noise;
+    const f = this.biquad('bandpass', rand(1800, 5200), rand(4, 10));
+    const g = this.gain(0.0001);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(rand(0.6, 1.4), t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + rand(0.04, 0.1));
+    s.connect(f).connect(g).connect(pan);
+    s.start(t, rand(0, this.noise.duration - 0.3), 0.2);
+
+    // Soft "plip": rising sine chirp.
+    const o = this.osc('sine', rand(900, 1600));
+    o.frequency.setValueAtTime(o.frequency.value, t);
+    o.frequency.exponentialRampToValueAtTime(o.frequency.value * 1.8, t + 0.03);
+    const og = this.gain(0.0001);
+    og.gain.setValueAtTime(0.0001, t);
+    og.gain.exponentialRampToValueAtTime(rand(0.02, 0.06), t + 0.005);
+    og.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
+    o.connect(og).connect(pan);
+    o.start(t);
+    o.stop(t + 0.08);
+    o.onended = () => { pan.disconnect(); };
+  }
+
+  /* ---------- synth ---------- */
+  buildSynth() {
+    const ctx = this.ctx;
+    this.voiceBus = this.gain(1);
+    const filt = this.biquad('lowpass', 800, 0.5);
+    this.lfo(0.05, 150, filt.frequency);
+
+    this.synthGain = this.gain(0);
+    const dry = this.gain(0.55), revSend = this.gain(0.65), dlySend = this.gain(0.28);
+    const conv = ctx.createConvolver();
+    conv.buffer = this.makeImpulse(3.6);
+
+    this.voiceBus.connect(filt);
+    filt.connect(dry).connect(this.synthGain);
+    filt.connect(revSend).connect(conv).connect(this.gain(0.9)).connect(this.synthGain);
+    filt.connect(dlySend);
+
+    // Ping-pong feedback delay with a darkening filter in the loop.
+    const dL = ctx.createDelay(2), dR = ctx.createDelay(2);
+    dL.delayTime.value = 0.375;
+    dR.delayTime.value = 0.5;
+    const dlp = this.biquad('lowpass', 1600, 0.3);
+    const fbL = this.gain(0.38), fbR = this.gain(0.38);
+    dlySend.connect(dL);
+    dL.connect(dlp).connect(fbL).connect(dR);
+    dR.connect(fbR).connect(dL);
+    dlp.connect(this.panner(-0.6)).connect(this.synthGain);
+    dR.connect(this.panner(0.6)).connect(this.synthGain);
+
+    // Pluck bus bypasses the 800 Hz filter (brighter sparkles).
+    this.pluckBus = this.biquad('lowpass', 2600, 0.5);
+    this.pluckBus.connect(this.gain(0.35)).connect(this.synthGain);
+    this.pluckBus.connect(revSend);
+    this.pluckBus.connect(dlySend);
+
+    // Tape wow: shared detune LFO (cents).
+    this.wow = this.lfo(0.38, 4);
+
+    // Vinyl crackle.
+    const sr = ctx.sampleRate, len = sr * 3;
+    const cb = ctx.createBuffer(1, len, sr);
+    const cd = cb.getChannelData(0);
+    for (let n = 0; n < 75; n++) {
+      const i = (Math.random() * (len - 8)) | 0, a = rand(0.2, 1) * (Math.random() < 0.5 ? -1 : 1);
+      for (let k = 0; k < 6; k++) cd[i + k] += a * Math.pow(0.45, k);
+    }
+    const cs = ctx.createBufferSource();
+    cs.buffer = cb;
+    cs.loop = true;
+    cs.connect(this.biquad('highpass', 1500, 0.5)).connect(this.gain(0.05)).connect(this.synthGain);
+    cs.start();
+
+    this.synthGain.connect(this.master);
+  }
+
+  scheduler() {
+    const ctx = this.ctx;
+    const tick = () => {
+      if (this.nextChord < ctx.currentTime - 0.1) this.nextChord = ctx.currentTime + 0.05;
+      while (this.nextChord < ctx.currentTime + 0.6) {
+        const chord = AudioEngine.CHORDS[this.chordIndex % AudioEngine.CHORDS.length];
+        this.playChord(chord, this.nextChord, AudioEngine.CHORD_LEN);
+        this.chordIndex++;
+        this.nextChord += AudioEngine.CHORD_LEN;
+      }
+      setTimeout(tick, 250);
+    };
+    tick();
+  }
+
+  playChord(chord, t, dur) {
+    chord.notes.forEach((m, i) => this.voice(m, t + i * 0.045 + rand(0, 0.03), dur, rand(0.045, 0.06)));
+    this.bass(chord.bass, t, dur);
+    if (Math.random() < 0.7) {
+      const count = 1 + ((Math.random() * 2) | 0);
+      for (let k = 0; k < count; k++) {
+        this.pluck(pick(chord.notes) + (Math.random() < 0.3 ? 24 : 12), t + rand(1.5, dur - 1.5));
+      }
+    }
+  }
+
+  voice(m, t, dur, peak) {
+    const ctx = this.ctx, f = this.mtof(m);
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, t);
+    env.gain.linearRampToValueAtTime(peak, t + 2.4);   // slow attack
+    env.gain.setValueAtTime(peak, t + dur);
+    env.gain.setTargetAtTime(0.0001, t + dur, 1.1);     // long release
+    env.connect(this.voiceBus);
+    const stopAt = t + dur + 7;
+    const parts = [['sawtooth', 7, 0.5], ['sawtooth', -7, 0.5], ['triangle', 0, 0.9]];
+    parts.forEach(([type, cents, level], idx) => {
+      const o = this.osc(type, f);
+      o.detune.value = cents + rand(-2, 2);
+      const og = this.gain(level);
+      o.connect(og).connect(env);
+      this.wow.connect(o.detune);
+      o.start(t);
+      o.stop(stopAt);
+      o.onended = () => {
+        try { this.wow.disconnect(o.detune); } catch (_) { /* already gone */ }
+        og.disconnect();
+        if (idx === parts.length - 1) env.disconnect();
+      };
+    });
+  }
+
+  bass(m, t, dur) {
+    const o = this.osc('sine', this.mtof(m));
+    const g = this.gain(0.0001);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.13, t + 1.5);
+    g.gain.setValueAtTime(0.13, t + dur);
+    g.gain.setTargetAtTime(0.0001, t + dur, 0.8);
+    o.connect(g).connect(this.voiceBus);
+    o.start(t);
+    o.stop(t + dur + 6);
+    o.onended = () => g.disconnect();
+  }
+
+  pluck(m, t) {
+    const f = this.mtof(m);
+    const g = this.gain(0.0001);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.05, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 2.6);
+    g.connect(this.pluckBus);
+    const a = this.osc('triangle', f), b = this.osc('sine', f * 2);
+    const bg = this.gain(0.25);
+    a.connect(g);
+    b.connect(bg).connect(g);
+    for (const o of [a, b]) { o.start(t); o.stop(t + 2.8); }
+    b.onended = () => { g.disconnect(); bg.disconnect(); };
+  }
+
+  /* ---------- controls ---------- */
+  setRain(v) {
+    this.rain = v;
+    if (this.ctx) this.glide(this.rainGain.gain, Math.pow(v, 1.6) * 0.7);
+  }
+
+  setSynth(v) {
+    this.synth = v;
+    if (this.ctx) this.glide(this.synthGain.gain, v * v * 1.1);
+  }
+}
+
+/* =====================================================================
+   UIController — sliders, entry overlay, auto-hiding control pill.
+   ===================================================================== */
+class UIController {
+  constructor({ onRain, onSynth, onBlur, onEnter }) {
+    this.pill = document.getElementById('controls');
+    const bind = (id, cb) => {
+      const el = document.getElementById(id);
+      const apply = () => {
+        const v = parseFloat(el.value);
+        el.style.setProperty('--val', `${v * 100}%`);
+        cb(v);
+      };
+      el.addEventListener('input', apply);
+      apply();
+    };
+    bind('rain', onRain);
+    bind('synth', onSynth);
+    bind('blur', onBlur);
+
+    // Don't let interactions with the pill wipe the glass.
+    this.pill.addEventListener('pointerdown', (e) => e.stopPropagation());
+
+    // Auto-hide after 4 s of no pointer movement.
+    const wake = () => {
+      this.pill.classList.remove('idle');
+      clearTimeout(this.idleTimer);
+      this.idleTimer = setTimeout(() => this.pill.classList.add('idle'), 4000);
+    };
+    for (const ev of ['pointermove', 'pointerdown', 'keydown', 'touchstart']) {
+      window.addEventListener(ev, wake, { passive: true });
+    }
+    wake();
+
+    // Entry overlay: click (a user activation for every pointer type) starts audio.
+    const overlay = document.getElementById('overlay');
+    let entered = false;
+    const enter = () => {
+      if (entered) return;
+      entered = true;
+      onEnter();
+      overlay.classList.add('gone');
+      overlay.addEventListener('transitionend', () => { overlay.style.display = 'none'; }, { once: true });
+    };
+    overlay.addEventListener('click', enter);
+    overlay.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); enter(); }
+    });
+    overlay.focus();
+  }
+}
+
+/* =====================================================================
+   App — wiring, resize, pointer wiping and the frame loop.
+   ===================================================================== */
+const App = (() => {
+  const canvas = document.getElementById('scene');
+  const ctx = canvas.getContext('2d', { alpha: false });
+  const bokeh = new BokehBackground();
+  const fog = new CondensationLayer();
+  const rain = new RainSystem(fog, bokeh);
+  const audio = new AudioEngine();
+  let W = 0, H = 0, DPR = 1;
+
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = Math.round(W * DPR);
+    canvas.height = Math.round(H * DPR);
+    bokeh.resize(W, H, DPR);
+    fog.resize(W, H);
+    rain.resize(W, H, DPR);
+  }
+
+  let resizeTimer = 0;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(resize, 150);
+  });
+
+  // ---- Wiping ----
+  let last = null, brush = 46;
+  const wipeTo = (x, y) => {
+    fog.wipeLine(last.x, last.y, x, y, brush);
+    rain.wipe(x, y, brush);
+    last = { x, y };
+  };
+  canvas.addEventListener('pointerdown', (e) => {
+    brush = e.pointerType === 'touch' ? 58 : 46;
+    canvas.setPointerCapture(e.pointerId);
+    canvas.classList.add('wiping');
+    last = { x: e.clientX, y: e.clientY };
+    fog.clearAt(last.x, last.y, brush);
+    rain.wipe(last.x, last.y, brush);
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!last) return;
+    const evs = (e.getCoalescedEvents && e.getCoalescedEvents()) || [];
+    for (const ev of evs.length ? evs : [e]) wipeTo(ev.clientX, ev.clientY);
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    canvas.addEventListener(type, () => { last = null; canvas.classList.remove('wiping'); });
+  }
+
+  new UIController({
+    onRain: (v) => { rain.intensity = v; audio.setRain(v); },
+    onSynth: (v) => audio.setSynth(v),
+    onBlur: (v) => bokeh.setBlur(v),
+    onEnter: () => audio.init(),
+  });
+
+  // ---- Frame loop ----
+  let lastT = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, Math.max(0, (now - lastT) / 1000));
+    lastT = now;
+
+    bokeh.update(dt);
+    bokeh.renderBackdrop();
+    rain.update(dt);
+    fog.update(dt);
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(bokeh.backdrop, 0, 0);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    fog.draw(ctx);
+    rain.draw(ctx);
+
+    requestAnimationFrame(frame);
+  }
+
+  resize();
+  requestAnimationFrame(frame);
+  return { bokeh, fog, rain, audio };
+})();
+</script>
+</body>
+</html>
