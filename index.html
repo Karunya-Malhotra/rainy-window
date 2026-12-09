@@ -707,6 +707,7 @@ class RainSystem {
   static MAX_DROPS = 320;
   static MAX_MICRO = 700;
   static MAX_R = 10;
+  static VIS = 1.35;      // drawn size / physical size (contact uses the drawn size)
   static SURGE_TIME = 0.45;
 
   constructor(fog, bokeh) {
@@ -722,7 +723,7 @@ class RainSystem {
     this.onSurge = null;
     this.trail = makeCanvas(1, 1);
     this.tctx = this.trail.getContext('2d');
-    this.dropSprite = this.makeDropSprite();
+    this.highlight = this.makeHighlight();
   }
 
   resize(W, H, dpr) {
@@ -744,33 +745,13 @@ class RainSystem {
     }
   }
 
-  makeDropSprite() {
-    const S = 128, C = S / 2, R = C / 1.15;
+  /** Soft specular highlight, pre-rendered once and stretched per drop. */
+  makeHighlight() {
+    const S = 64, C = S / 2;
     const c = makeCanvas(S, S), g = c.getContext('2d');
-    g.save();
-    g.beginPath();
-    g.arc(C, C, R, 0, TAU);
-    g.clip();
-    g.fillStyle = 'rgba(190,205,255,0.08)';
-    g.fillRect(0, 0, S, S);
-    // Dark refractive rim, heavier at the top.
-    let gr = g.createRadialGradient(C, C + R * 0.12, R * 0.55, C, C + R * 0.12, R * 1.1);
-    gr.addColorStop(0, 'rgba(4,4,18,0)');
-    gr.addColorStop(0.7, 'rgba(4,4,18,0.25)');
-    gr.addColorStop(1, 'rgba(4,4,18,0.62)');
-    g.fillStyle = gr;
-    g.fillRect(0, 0, S, S);
-    // Bottom caustic.
-    gr = g.createRadialGradient(C + R * 0.05, C + R * 0.62, 0, C + R * 0.05, C + R * 0.62, R * 0.45);
-    gr.addColorStop(0, 'rgba(255,245,230,0.35)');
-    gr.addColorStop(1, 'rgba(255,245,230,0)');
-    g.fillStyle = gr;
-    g.fillRect(0, 0, S, S);
-    g.restore();
-    // Specular highlight.
-    gr = g.createRadialGradient(C - R * 0.36, C - R * 0.42, 0, C - R * 0.36, C - R * 0.42, R * 0.3);
-    gr.addColorStop(0, 'rgba(255,255,255,0.9)');
-    gr.addColorStop(0.4, 'rgba(255,255,255,0.45)');
+    const gr = g.createRadialGradient(C, C, 0, C, C, C);
+    gr.addColorStop(0, 'rgba(255,255,255,0.95)');
+    gr.addColorStop(0.35, 'rgba(255,255,255,0.5)');
     gr.addColorStop(1, 'rgba(255,255,255,0)');
     g.fillStyle = gr;
     g.fillRect(0, 0, S, S);
@@ -803,10 +784,14 @@ class RainSystem {
     this.wetActive = true;
   }
 
-  /** Radius a drop must exceed to overcome adhesion at its position. */
+  /**
+   * Radius a drop must exceed to overcome adhesion at its position. Wetness is
+   * deliberately left out: wet trails only steer drops (see update), so a
+   * heavier rain, which wets more glass, never makes drops faster.
+   */
   critRadius(d) {
     const surge = d.surge > 0 ? 1.4 * (d.surge / RainSystem.SURGE_TIME) : 0;
-    return 2.6 + 2.6 * this.stick(d.x, d.y) * (1 - 0.6 * this.wetAt(d.x, d.y)) - surge;
+    return 2.6 + 2.6 * this.stick(d.x, d.y) - surge;
   }
 
   /* ---------- drops ---------- */
@@ -822,33 +807,39 @@ class RainSystem {
     // A new drop swallows the beads it lands on.
     for (const m of this.micro) {
       const dx = m.x - x, dy = m.y - y, rr = r + m.r;
-      if (!m.dead && dx * dx + dy * dy < rr * rr) { m.dead = true; r = Math.cbrt(r ** 3 + m.r ** 3); }
+      if (!m.dead && dx * dx + dy * dy < (rr + r * (RainSystem.VIS - 1)) ** 2) { m.dead = true; r = Math.cbrt(r ** 3 + m.r ** 3); }
     }
-    // Landing on an existing drop: they merge and the impact jolts it.
+    // Landing on an existing drop just adds its water (no jolt), so heavier
+    // rain means more drops, not faster ones.
     for (const o of this.drops) {
       if (o.dead) continue;
-      const dx = o.x - x, dy = o.y - y, rr = (r + o.r) * 0.9;
-      if (dx * dx + dy * dy < rr * rr) { this.merge(o, { x, y, r, vy: 0 }, 0.5); return; }
+      const dx = o.x - x, dy = o.y - y, rr = (r + o.r) * 0.9 * RainSystem.VIS;
+      if (dx * dx + dy * dy < rr * rr) { this.merge(o, { x, y, r, vy: 0 }, 0); return; }
     }
     if (this.drops.length >= RainSystem.MAX_DROPS) return;
     this.drops.push(this.makeDrop(x, y, r));
   }
 
   /**
-   * d absorbs o: volume and momentum are conserved, and breaking the meniscus
-   * adds a surge: a burst of speed plus briefly reduced adhesion and drag.
+   * d absorbs o: volume and momentum are conserved. With kick > 0 (a moving
+   * drop running into another) breaking the meniscus adds a surge: a burst of
+   * speed plus briefly reduced adhesion, which then settles back to the
+   * merged drop's own terminal speed.
    */
   merge(d, o, kick = 1) {
     const m1 = d.r ** 3, m2 = o.r ** 3, M = m1 + m2;
     d.x = (d.x * m1 + o.x * m2) / M;
     d.y = Math.max(d.y, (d.y * m1 + o.y * m2) / M);
-    d.vy = (d.vy * m1 + o.vy * m2) / M + kick * (90 + 160 * Math.min(1, m2 / m1));
+    d.vy = (d.vy * m1 + o.vy * m2) / M;
     d.r = Math.min(RainSystem.MAX_R, Math.cbrt(M));
-    d.surge = RainSystem.SURGE_TIME;
-    d.moving = true;
     d.still = 0;
     o.dead = true;
-    if (kick >= 1 && this.onSurge) this.onSurge(d);
+    if (kick > 0) {
+      d.vy += kick * (90 + 160 * Math.min(1, m2 / m1));
+      d.surge = RainSystem.SURGE_TIME;
+      d.moving = true;
+      if (this.onSurge) this.onSurge(d);
+    }
   }
 
   spawnMicro(x, y, r, age = 0) {
@@ -891,7 +882,6 @@ class RainSystem {
       }
     }
 
-    const G = 260, DRAG = 1.6;
     const tg = this.tctx;
     tg.lineCap = 'round';
     for (const d of this.drops) {
@@ -903,7 +893,7 @@ class RainSystem {
       if (!d.moving) {
         // Held by adhesion: gathers mist, occasionally creeps, else evaporates.
         d.still += dt;
-        d.r = Math.min(d.r + dt * 0.08 * I, RainSystem.MAX_R);
+        if (I > 0.01) d.r = Math.min(d.r + dt * 0.05, RainSystem.MAX_R); // mist, same rate at any intensity
         d.pause -= dt;
         if (d.r >= rc) {
           d.moving = true;
@@ -921,12 +911,18 @@ class RainSystem {
         d.lx = d.x; d.ly = d.y;
       }
 
-      // Stick-slip: gravity on excess mass vs adhesion, with viscous drag.
-      const drag = d.surge > 0 ? DRAG * 0.5 : DRAG;
+      // Speed depends on size only: a drop's terminal velocity grows with its
+      // excess mass. Adhesion just gates it: barely-free drops crawl, and a
+      // drop that drops below its critical size brakes and pauses.
+      // Saturating, so drops grown by collisions lunge but don't run away.
+      const vT = d.r > 2.4 ? 300 * (1 - Math.exp(-(d.r - 2.4) / 2.2)) : 0;
+      const target = vT * smooth(clamp((d.r - rc) / 1.2, 0, 1));
       const prevVy = d.vy;
-      d.vy = Math.min(600, d.vy + (G * (d.r - rc) - drag * d.vy) * dt);
+      d.vy += (target - d.vy) * Math.min(1, dt * (d.surge > 0 ? 1.5 : 4));
+      d.vy = clamp(d.vy, 0, 600);
       if (d.vy < 4 && d.r < rc) { // caught on the glass: pause
         d.vy = 0;
+        d.vx = 0;
         d.moving = false;
         d.pause = rand(0.4, 3);
         continue;
@@ -937,8 +933,9 @@ class RainSystem {
       // Steer around sticky patches and toward wet trails, plus a little jitter.
       const grad = this.stick(d.x - 3, d.y + 3) - this.stick(d.x + 3, d.y + 3);
       const wetPull = this.wetAt(d.x + 6, d.y + 4) - this.wetAt(d.x - 6, d.y + 4);
-      const vx = clamp((grad * 1.2 + wetPull * 0.15) * d.vy, -0.5 * d.vy, 0.5 * d.vy);
+      const vx = clamp((grad * 1.2 + wetPull * 0.25) * d.vy, -0.5 * d.vy, 0.5 * d.vy);
       d.x += vx * dt;
+      d.vx = vx;
       if (Math.random() < dt * 2) d.x += rand(-1.2, 1.2);
 
       // Mass loss: a thin film plus beads, shed more while braking.
@@ -951,30 +948,31 @@ class RainSystem {
       }
 
       // Collisions: merge and surge (chains into cascades).
-      const reach = d.r + RainSystem.MAX_R;
+      const VIS = RainSystem.VIS;
+      const reach = (d.r + RainSystem.MAX_R) * VIS;
       for (const o of this.drops) {
         if (o === d || o.dead) continue;
         const dx = o.x - d.x, dy = o.y - d.y;
         if (dy > reach || dy < -reach || dx > reach || dx < -reach) continue;
-        const rr = (d.r + o.r) * 0.9;
+        const rr = (d.r + o.r) * 0.9 * VIS;
         if (dx * dx + dy * dy < rr * rr) this.merge(d, o);
       }
       for (const m of this.micro) {
         if (m.dead) continue;
-        const dx = m.x - d.x, dy = m.y - d.y, rr = d.r + m.r;
+        const dx = m.x - d.x, dy = m.y - d.y, rr = d.r * VIS + m.r;
         if (dx * dx + dy * dy < rr * rr) { d.r = Math.min(RainSystem.MAX_R, Math.cbrt(d.r ** 3 + m.r ** 3)); m.dead = true; }
       }
 
       // Wet path (for followers), fog streak and visible trail.
       const C = CondensationLayer.CELL;
-      for (let yy = py; yy < d.y; yy += C) this.wetten(lerp(px, d.x, (yy - py) / (d.y - py || 1)), yy, d.r * 0.8);
-      this.wetten(d.x, d.y, d.r * 0.8);
-      this.fog.wipeLine(px, py, d.x, d.y, d.r * (1.4 + Math.min(0.6, d.vy / 400)), 0.45);
+      for (let yy = py; yy < d.y; yy += C) this.wetten(lerp(px, d.x, (yy - py) / (d.y - py || 1)), yy, d.r * 0.8 * VIS);
+      this.wetten(d.x, d.y, d.r * 0.8 * VIS);
+      this.fog.wipeLine(px, py, d.x, d.y, d.r * VIS * (1.2 + Math.min(0.5, d.vy / 400)), 0.45);
       if (Math.abs(d.y - d.ly) > 1) {
         // Opaque strokes; the whole trail layer is composited at low alpha,
         // so overlapping segments don't build up into a beaded ladder.
         tg.strokeStyle = '#c8d7ff';
-        tg.lineWidth = d.r * (0.8 + 0.4 * (d.surge / RainSystem.SURGE_TIME));
+        tg.lineWidth = d.r * VIS * (0.45 + 0.25 * (d.surge / RainSystem.SURGE_TIME));
         tg.beginPath(); tg.moveTo(d.lx, d.ly); tg.lineTo(d.x, d.y); tg.stroke();
         d.lx = d.x; d.ly = d.y;
       }
@@ -1035,29 +1033,89 @@ class RainSystem {
     for (const d of this.drops) this.drawDrop(ctx, d);
   }
 
-  drawDrop(ctx, d) {
-    const r = d.r;
-    if (r < 0.3) return;
-    const stretch = d.moving ? 1 + Math.min(0.6, d.vy / 450) : 1;
-    const rx = r, ry = r * 1.06 * stretch;
-
-    if (r >= 1.8) {
-      // Lens: sample a wider patch of the backdrop, flipped vertically.
-      const src = this.bokeh.backdrop, s = this.dpr;
-      const span = r * 3.2;
-      const sw = Math.min(span * 2 * s, src.width), sh = Math.min(span * 2.2 * s, src.height);
-      const sx = clamp((d.x - span) * s, 0, src.width - sw);
-      const sy = clamp((d.y - span * 1.1) * s, 0, src.height - sh);
-      ctx.save();
-      ctx.beginPath();
-      ctx.ellipse(d.x, d.y, rx, ry, 0, 0, TAU);
-      ctx.clip();
-      ctx.translate(d.x, d.y);
-      ctx.scale(1, -1);
-      ctx.drawImage(src, sx, sy, sw, sh, -rx, -ry, rx * 2, ry * 2);
-      ctx.restore();
+  /**
+   * Outline of a drop under gravity. Resting: a full round bottom with a
+   * flatter top (it sags). Sliding: a heavy round head leading the way and
+   * a tail tapering back along its path, longer the faster it moves.
+   * Returns the tail length (0 for a resting drop).
+   */
+  dropPath(ctx, d, R) {
+    const x = d.x, y = d.y;
+    ctx.beginPath();
+    if (!d.moving || d.vy < 8) {
+      ctx.moveTo(x + R, y);
+      ctx.arc(x, y, R, 0, Math.PI);
+      ctx.ellipse(x, y, R, R * 0.78, 0, Math.PI, TAU);
+      ctx.closePath();
+      return 0;
     }
-    ctx.drawImage(this.dropSprite, d.x - rx * 1.15, d.y - ry * 1.15, rx * 2.3, ry * 2.3);
+    const surging = d.surge > 0;
+    const L = R * (0.5 + Math.min(2.6, d.vy / 90)) * (surging ? 1.25 : 1);
+    const hw = R * (surging ? 0.9 : 1);
+    const tw = R * 0.2;
+    const tx = x - clamp((d.vx || 0) / Math.max(d.vy, 1) * L, -R * 1.5, R * 1.5); // tail trails the motion
+    const ty = y - R - L;
+    ctx.moveTo(x + hw, y);
+    ctx.ellipse(x, y, hw, R, 0, 0, Math.PI);
+    ctx.bezierCurveTo(x - hw, y - R * 0.85, tx - tw * 2.2, ty + L * 0.45, tx - tw, ty);
+    ctx.quadraticCurveTo(tx, ty - tw * 1.4, tx + tw, ty);
+    ctx.bezierCurveTo(tx + tw * 2.2, ty + L * 0.45, x + hw, y - R * 0.85, x + hw, y);
+    ctx.closePath();
+    return L;
+  }
+
+  drawDrop(ctx, d) {
+    if (d.r < 0.3) return;
+    const R = d.r * RainSystem.VIS;
+    const x = d.x, y = d.y;
+
+    if (R < 2.2) { // tiny: no lens, just a sagging bead
+      this.dropPath(ctx, d, R);
+      ctx.fillStyle = 'rgba(200,215,255,0.22)';
+      ctx.fill();
+      ctx.lineWidth = 0.6;
+      ctx.strokeStyle = 'rgba(6,6,22,0.35)';
+      ctx.stroke();
+      ctx.drawImage(this.highlight, x - R * 0.7, y - R * 0.75, R * 0.8, R * 0.7);
+      return;
+    }
+
+    ctx.save();
+    const L = this.dropPath(ctx, d, R);
+    ctx.clip();
+
+    // Lens: the backdrop seen through the drop, flipped and magnified.
+    const top = y - R - L, h = R * 2 + L;
+    const src = this.bokeh.backdrop, s = this.dpr;
+    const span = R * 3;
+    const sw = Math.min(span * 2 * s, src.width), sh = Math.min((span * 2 + L) * s, src.height);
+    const sx = clamp((x - span) * s, 0, src.width - sw);
+    const sy = clamp((y - span - L * 0.5) * s, 0, src.height - sh);
+    ctx.save();
+    ctx.translate(x, top + h / 2);
+    ctx.scale(1, -1);
+    ctx.drawImage(src, sx, sy, sw, sh, -R * 1.5, -h / 2, R * 3, h);
+    ctx.restore();
+
+    // Water concentrates light: a faint lift so drops never read as holes.
+    ctx.fillStyle = 'rgba(255,255,255,0.09)';
+    ctx.fillRect(x - R * 1.6, top - 2, R * 3.2, h + 4);
+
+    // Bright caustic where light focuses at the bottom of the head.
+    ctx.fillStyle = 'rgba(255,240,225,0.3)';
+    ctx.beginPath();
+    ctx.ellipse(x + R * 0.05, y + R * 0.58, R * 0.45, R * 0.2, 0, 0, TAU);
+    ctx.fill();
+
+    // Dark refractive rim following the outline (only the inner half shows).
+    this.dropPath(ctx, d, R);
+    ctx.lineWidth = R * 0.32;
+    ctx.strokeStyle = 'rgba(6,6,22,0.38)';
+    ctx.stroke();
+    ctx.restore();
+
+    // Specular highlight on the upper-left of the head.
+    ctx.drawImage(this.highlight, x - R * 0.68, y - R * 0.72, R * 0.62, R * 0.5);
   }
 }
 
